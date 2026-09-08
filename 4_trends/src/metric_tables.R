@@ -55,11 +55,21 @@ bib <- imap(
     }
     data.frame(
       key = .y,
-      label = label
+      label = label,
+      # Strip to alphanumerics
+      title = str_replace_all(tolower(.x$title %||% ""), "[^a-z0-9]", "")
     )
   }
 ) %>%
   dplyr::bind_rows()
+
+# Collapse duplicate bib entries
+bib <- bib %>%
+  dplyr::arrange(key) %>%
+  dplyr::group_by(label, title) %>%
+  dplyr::slice(1) %>%
+  dplyr::ungroup() %>%
+  dplyr::select(key, label)
 get_str(bib)
 
 
@@ -80,24 +90,29 @@ giant_tab <- giant_tab %>%
 get_str(giant_tab)
 
 # Join long table to bib labels and keys
+norm_cite <- function(x) str_squish(str_replace_all(x, "\\\\&", "&"))
+
 giant_tab <- giant_tab %>%
-  stringdist_left_join(bib, by = c("citations" = "label"), max_dist = 2)
-# TODO: we're here. we're losing too many citations. what's wrong here?
+  mutate(citations = norm_cite(citations)) %>%
+  left_join(
+    bib %>% mutate(label = norm_cite(label)),
+    by = c("citations" = "label"),
+    relationship = "many-to-many"
+  )
+get_str(giant_tab)
 
 giant_tab %>%
-  select(citations, label, key) %>%
+  select(citations, key) %>%
   print(n = 1000)
 # Check for accuracy here
 
-# Fixes
-giant_tab$key[giant_tab$citations == "Jones et al. (2016)"] <-
-  "jones2016SystematicReviewMeasurement"
-giant_tab %>%
-  select(citations, label, key) %>%
-  print(n = 1000)
+# Remove NA rows
+giant_tab <- giant_tab %>%
+  filter(citations != "NA", citations != "", !is.na(key))
 
-# Collapse back down, make list cols for keys
+# Collapse back down, make list cols for keys. distinct() so a row can't use same label twice
 keys <- giant_tab %>%
+  distinct(row_id, key) %>%
   group_by(row_id) %>%
   summarize(citations = paste0(key, collapse = ","))
 get_str(keys)
@@ -120,14 +135,16 @@ get_str(giant_tab)
 get_str(keys)
 
 giant_tab <- giant_tab %>%
-  select(-citations, -label, -key) %>%
+  select(-citations, -key) %>%
   distinct(row_id, .keep_all = TRUE) %>%
   left_join(
     keys %>% rename(latex_citation = citations),
     by = "row_id"
   )
 get_str(giant_tab)
-
+# giant_tab %>%
+#   filter(indicator == "Biodiversity") %>%
+#   select(shorthand_citations, latex_citation)
 
 ## Wrangle table --------------------------------------------------
 
@@ -425,21 +442,29 @@ app_table_long <- app_table %>%
   mutate(Citations = str_trim(Citations))
 get_str(app_table_long)
 
-# Join long table to bib labels and keys
+# Join long table to bib labels and keys (exact match on normalized label; see
+# the body-table citation matching above for why the fuzzy join was dropped)
 app_table_long <- app_table_long %>%
-  stringdist_left_join(bib, by = c("Citations" = "label"), max_dist = 2)
+  mutate(Citations = norm_cite(Citations)) %>%
+  left_join(
+    bib %>% mutate(label = norm_cite(label)),
+    by = c("Citations" = "label"),
+    relationship = "many-to-many"
+  )
 app_table_long %>%
-  select(Citations, label, key)
+  select(Citations, key)
 # Check here
 
-# Fixes
-app_table_long$key[app_table_long$Citations == "Jones et al. (2016)"] <-
-  "jones2016SystematicReviewMeasurement"
+# Disambiguate genuine label collisions (see body table above)
+app_table_long <- app_table_long %>%
+  mutate(key = ifelse(Citations %in% names(disambig), disambig[Citations], key))
 app_table_long %>%
-  select(Citations, label, key)
+  select(Citations, key)
 
-# Collapse back down, make list cols for keys
+# Collapse back down, make list cols for keys. distinct() first so a single row
+# can never emit the same key twice.
 keys <- app_table_long %>%
+  distinct(row_id, key) %>%
   group_by(row_id) %>%
   summarize(Citations = paste0(key, collapse = ","))
 get_str(keys)

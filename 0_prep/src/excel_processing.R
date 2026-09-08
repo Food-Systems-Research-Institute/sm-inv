@@ -104,7 +104,17 @@ head(lit_xl$`Shorthand Citations`)
 lit_xl <- lit_xl %>%
   mutate(
     shorthand_citations = `Shorthand Citations` %>%
-      str_replace_all("\\r\\n", ", "),
+      str_replace_all("\\r\\n", ", ") %>%
+      str_replace_all("Bacon et al\\. \\(2012\\)\\.", "Bacon et al. (2012)") %>%
+      str_replace_all(
+        "Lipman et al\\. \\(2025(?!\\))",
+        "Lipman et al. (2025)"
+      ) %>%
+      str_replace_all(
+        fixed("Smith & Weinberg (2006)"),
+        "Smith & Weinberg (2004)"
+      ) %>%
+      str_replace_all(fixed("Woodall et al. (2012)"), "Woodall et al. (2011)"),
     .keep = "unused"
   )
 head(lit_xl$shorthand_citations)
@@ -133,6 +143,10 @@ giant_table <- new_table_with_sum %>%
   fill(indicator, index, shorthand_citations, .direction = "down") %>%
   select(quality, dimension, everything())
 get_str(giant_table)
+
+giant_table %>%
+  filter(indicator == "Biodiversity") %>%
+  select(indicator, shorthand_citations)
 
 
 # Summary Stats -----------------------------------------------------------
