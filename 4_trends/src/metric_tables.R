@@ -26,12 +26,9 @@ pacman::p_load_gh("ChrisDonovan307/projecter")
 giant_tab <- readRDS(here::here("0_prep", "output", "dp_meta.rds"))
 get_str(giant_tab)
 
-# Formatting for merges. Note this apparently has to be manual once page
-# breaks are clear. This is copy from Overleaf 2026-08-07
-
 ## Ref Manager -------------------------------------------------------------
 
-# Pull from bibtex file to convert shorthand citations in appendix table
+# Pull from bibtex file to convert shorthand citations into cite keys
 # bib_file <- ReadBib(here::here("assets", "SM_Data_Survey.bib"))
 bib_file <- ReadBib(here::here("assets", "sm_data_survey_full.bib"))
 bib <- imap(
@@ -166,12 +163,9 @@ body_table <- giant_tab %>%
     scale = resolution,
     weighting,
     source,
-    variable_name, # use this to link to trend graph, then drop
-    citations = latex_citation
+    variable_name # use this to link to trend graph, then drop
   ) %>%
   mutate(
-    # Wrap dimension in rotatebox
-    dimension = paste0("\\rotatebox[origin=c]{90}{\\textbf{", dimension, "}}"),
     # Paste together mean and sd into one col
     across(c(mean, sd), ~ round(.x, 2)),
     mean_sd = case_when(
@@ -226,8 +220,7 @@ body_table <- giant_tab %>%
     scale,
     trend,
     weighting,
-    source,
-    citations
+    source
   ) %>%
   # Format headers
   setNames(c(names(.) %>% snakecase::to_title_case())) %>%
@@ -242,8 +235,10 @@ body_table <- giant_tab %>%
     )
   ))
 
-# Remove Dimension header
-names(body_table)[1] <- ""
+dims <- body_table[[1]]
+body_table <- select(body_table, -1)
+inds <- body_table$Indicator
+n_col <- ncol(body_table)
 
 get_str(body_table)
 body_table$Trend
@@ -269,8 +264,38 @@ body <- body_latex %>%
 body %>%
   cat()
 
+body_lines <- str_split(body, "\n")[[1]] %>%
+  keep(nzchar)
+rows <- body_lines[-1]
+stopifnot(length(rows) == length(dims))
+
+# Indicator runs (within a dimension) get merged. 
+# \\* prevents a page break inside run
+group <- paste(dims, inds)
+same_next <- group == lead(group, default = "")
+rows <- if_else(same_next, str_replace(rows, "\\\\\\\\$", "\\\\\\\\*"), rows)
+
+# Label row before each dimension, kept on the same page as its first metric
+new_dim <- dims != lag(dims, default = "")
+label_rows <- paste0(
+  "\\SetCell[c=", n_col, "]{l}\\textbf{", dims, "}",
+  strrep(" &", n_col - 1), " \\\\*"
+)
+rows <- if_else(new_dim, paste0(label_rows, "\n", rows), rows)
+body <- paste0(c(body_lines[1], rows, ""), collapse = "\n")
+
+# Merge specs, in table row numbers (header is row 1)
+tab_row <- 1 + seq_along(dims) + cumsum(new_dim)
+runs <- rle(group)
+run_start <- cumsum(c(1, head(runs$lengths, -1)))
+merges <- paste0(
+  "  cell{", tab_row[run_start], "}{1}={r=", runs$lengths, "}{l},\n"
+)[runs$lengths > 1]
+label_specs <- paste0(
+  "  row{", tab_row[new_dim] - 1, "}={bg=gray!15},\n"
+)
+
 # Add our own header and footer
-# dimension,
 # indicator,
 # metric,
 # definition,
@@ -278,9 +303,8 @@ body %>%
 # units,
 # trend,
 # weighting,
-# source,
-# citations
-header <- "\\begin{landscape}
+# source
+header_open <- "\\begin{landscape}
 \\scriptsize
 \\begin{longtblr}[
   % placement = htbp, % NOTE: cannot float
@@ -298,54 +322,32 @@ header <- "\\begin{landscape}
     ACS-5 and interpolated linearly between data points.
   }
 ]{
-  % Dimension cell merges. Edit these manually once settled
-  cell{2}{1}={r=8}{l},
-  cell{10}{1}={r=7}{l}, % econ to env (but clean, next is env)
-  cell{17}{1}={r=7}{l},
-  cell{24}{1}={r=8}{l},
-  cell{32}{1}={r=4}{l}, % env to health
-  cell{36}{1}={r=2}{l},
-  cell{38}{1}={r=6}{l},
-  cell{44}{1}={r=6}{l},
-  cell{50}{1}={r=3}{l}, % health to prod
-  cell{53}{1}={r=3}{l},
-  cell{56}{1}={r=6}{l},
-  cell{62}{1}={r=5}{l}, % prod to social
-  cell{67}{1}={r=4}{l},
-  cell{71}{1}={r=8}{l},
-  cell{79}{1}={r=8}{l},
-  % Indicators
-  cell{7}{2}={r=2}{l},
-  cell{11}{2}={r=3}{l},
-  cell{17}{2}={r=3}{l},
-  cell{22}{2}={r=2}{l},
-  cell{28}{2}={r=2}{l},
-  cell{32}{2}={r=2}{l},
-  cell{34}{2}={r=2}{l},
-  cell{47}{2}={r=2}{l},
-  cell{51}{2}={r=2}{l},
-  cell{63}{2}={r=3}{l},
-  %
-  rowhead = 1,
+"
+header_close <- "  rowhead = 1,
   row{1} = {font=\\bfseries},
   colsep = 1pt, % Spaces between column lines and text/figure
   cells={halign=c,valign=m}, % Center horizontal and vertical
-  column{1}={wd=0.5cm}, % dimension (narrow, vertical)
-  column{2}={wd=1.75cm}, % indicator
-  column{3}={wd=2cm}, % metric
-  column{4}={wd=3cm}, % definition
-  column{5}={wd=1.75cm}, % mean, sd
-  column{6}={wd=1.5cm}, % units
-  column{7}={wd=1.25cm}, % scale
-  column{8}={wd=1.25cm}, % trend
-  column{9}={wd=1.75cm}, % weighting
-  column{10}={wd=2.5cm}, % source
-  column{11}={wd=2.5cm}, % citations
+  column{1}={wd=2cm}, % indicator
+  column{2}={wd=2cm}, % metric
+  column{3}={wd=4cm}, % definition
+  column{4}={wd=1.75cm}, % mean, sd
+  column{5}={wd=1.5cm}, % units
+  column{6}={wd=1.25cm}, % scale
+  column{7}={wd=1.25cm}, % trend
+  column{8}={wd=1.75cm}, % weighting
+  column{9}={wd=3cm}, % source
   vlines,
   % hline{1,2,Z}={solid} % for only header and footer
   hlines, % all horizontal lines
 }
 "
+header <- paste0(
+  header_open,
+  "  % Dimension label rows and indicator merges, generated from data\n",
+  paste0(label_specs, collapse = ""),
+  paste0(merges, collapse = ""),
+  header_close
+)
 
 footer <- "\\end{longtblr}\n\\end{landscape}"
 
@@ -370,13 +372,10 @@ writeLines(body_out, "4_trends/output/tab_metrics_body.tex")
 #'  resolution
 #'  updates
 #'  supporting literature
+
+# All indicators, including those without metrics, so every citation appears
 get_str(giant_tab)
 app_table <- giant_tab %>%
-  filter(
-    !is.na(metric),
-    metric != "NONE",
-    !is.na(variable_name)
-  ) %>%
   select(
     indicator,
     metric,
@@ -386,7 +385,7 @@ app_table <- giant_tab %>%
     counties = n_counties,
     years = n_years,
     range = year_range,
-    citations = shorthand_citations
+    citations = latex_citation
   ) %>%
   mutate(
     desirable = case_when(
@@ -396,7 +395,7 @@ app_table <- giant_tab %>%
       .default = NA
     ),
     across(c(updates, desirable), ~ str_to_title(.x)),
-    across(everything(), ~ str_replace_all(.x, "&", "\\\\&")),
+    across(-citations, ~ str_replace_all(.x, "&", "\\\\&")),
   ) %>%
   setNames(c(str_to_title(names(.))))
 get_str(app_table)
@@ -410,85 +409,26 @@ app_table$Desirable
 app_table <- app_table %>%
   mutate(
     across(
-      c(Desirable, States, Counties, Years, Range, Citations),
+      c(Desirable, States, Counties, Years, Range),
       ~ case_when(
         Metric == "Consumer Price Index for food at home" ~ "\\textemdash",
         .default = as.character(.x)
       )
-    ),
-    Citations = case_when(
-      is.na(Citations) | Citations == "NA" ~ "\\textemdash",
-      .default = Citations
     )
   )
 app_table %>%
   filter(Metric == "Consumer Price Index for food at home")
-get_str(app_table)
 
-
-## Citation Matching -------------------------------------------------------
-
-# Match Citations column with key from bib files
-get_str(bib)
-get_str(app_table)
-
-# Split citations on commas
-app_table_long <- app_table %>%
-  mutate(
-    Citations = str_split(Citations, ","),
-    row_id = row_number() # Use this to group by later
-  ) %>%
-  tidyr::unnest(Citations) %>%
-  mutate(Citations = str_trim(Citations))
-get_str(app_table_long)
-
-# Join long table to bib labels and keys (exact match on normalized label; see
-# the body-table citation matching above for why the fuzzy join was dropped)
-app_table_long <- app_table_long %>%
-  mutate(Citations = norm_cite(Citations)) %>%
-  left_join(
-    bib %>% mutate(label = norm_cite(label)),
-    by = c("Citations" = "label"),
-    relationship = "many-to-many"
-  )
-app_table_long %>%
-  select(Citations, key)
-# Check here
-
-# Disambiguate genuine label collisions (see body table above)
-app_table_long <- app_table_long %>%
-  mutate(key = ifelse(Citations %in% names(disambig), disambig[Citations], key))
-app_table_long %>%
-  select(Citations, key)
-
-# Collapse back down, make list cols for keys. distinct() first so a single row
-# can never emit the same key twice.
-keys <- app_table_long %>%
-  distinct(row_id, key) %>%
-  group_by(row_id) %>%
-  summarize(Citations = paste0(key, collapse = ","))
-get_str(keys)
-
-# Format citations
-keys <- keys %>%
-  mutate(
-    Citations = case_when(
-      is.na(Citations) | Citations == "NA" ~ "\\textemdash",
-      !is.na(Citations) ~ paste0("\\cite{", Citations, "}"),
-      .default = NA
+# Missing cells should all be \textemdash
+app_table <- app_table %>%
+  mutate(across(
+    everything(),
+    ~ case_when(
+      .x %in% c("NONE", "None", "none", "NA") | is.na(.x) ~ "\\textemdash",
+      .default = as.character(.x)
     )
-  )
-keys$Citations %>% head()
-
-# Join keys back to app_table
+  ))
 get_str(app_table)
-get_str(keys)
-
-app_table$Citations <- keys$Citations
-get_str(app_table)
-
-# NOTE: removing citations for now. They might come back.
-app_table <- select(app_table, -Citations)
 
 
 ## Latex -------------------------------------------------------------------
@@ -526,7 +466,8 @@ app_header <- "\\begin{landscape}
   number of each that the metric is available for, out of a total of 9 states
   and 209 counties in the Northeast, not including Connecticut. Years describes
   the total number of years represented by each metric, and Range describes the
-  difference between the first and last year available.}
+  difference between the first and last year available. Indicators without
+  metrics are included to show their supporting literature.}
 ]{
   rowhead = 1,
   row{1} = {font=\\bfseries},
@@ -535,6 +476,7 @@ app_header <- "\\begin{landscape}
   column{1-3}={wd=2cm}, % indicator, metric, updates
   column{4}={wd=1.5cm}, % Desirable
   column{5-8}={wd=1.75cm}, % States, counties, years, range
+  column{9}={wd=3.25cm}, % Citations
   vlines,
   % hline{1,2,Z}={solid} % for only header and footer
   hlines, % all horizontal lines
